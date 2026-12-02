@@ -1,0 +1,4 @@
+# The vendored gpui (a path dependency, so its warnings are not capped) trips this
+# future-incompat lint on new toolchains. Remove when gpui is updated.
+[build]
+rustflags = ["-A", "float_literal_f32_fallback"]
