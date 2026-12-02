@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, CreateRectRgn, ScreenToClient, SetWindowRgn};
@@ -6,7 +8,7 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOPLEFT, HTTOPRIGHT, IsZoomed, WM_DPICHANGED, WM_NCHITTEST,
-    WM_SIZE, WM_WINDOWPOSCHANGED,
+    WM_SIZE,
 };
 use windows::core::{BOOL, s, w};
 
@@ -15,6 +17,8 @@ const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
 const WCA_ACCENT_POLICY: u32 = 0x13;
 const SUBCLASS_ID: usize = 0x4e53;
 const GRIP: i32 = 6;
+
+static CLIPPED: AtomicU64 = AtomicU64::new(0);
 
 #[repr(C)]
 struct AccentPolicy {
@@ -63,6 +67,10 @@ fn clip_to_client(hwnd: HWND) {
             return;
         }
         let (x, y) = (origin.x - window.left, origin.y - window.top);
+        let key = (x as u16 as u64) << 48 | (y as u16 as u64) << 32 | (client.right as u16 as u64) << 16 | client.bottom as u16 as u64;
+        if CLIPPED.swap(key, Ordering::Relaxed) == key {
+            return;
+        }
         let region = CreateRectRgn(x, y, x + client.right, y + client.bottom);
         SetWindowRgn(hwnd, Some(region), true);
     }
@@ -104,7 +112,7 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
     }
     let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
-    if matches!(msg, WM_SIZE | WM_WINDOWPOSCHANGED | WM_DPICHANGED) {
+    if matches!(msg, WM_SIZE | WM_DPICHANGED) {
         clip_to_client(hwnd);
     }
     result
