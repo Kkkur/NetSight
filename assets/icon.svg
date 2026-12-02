@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <clipPath id="tile">
+      <rect width="1024" height="1024" rx="230"/>
+    </clipPath>
+    <linearGradient id="base" x1="0" y1="0" x2="0" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#78d6ff"/>
+      <stop offset="0.45" stop-color="#2696ec"/>
+      <stop offset="1" stop-color="#0a42b2"/>
+    </linearGradient>
+    <radialGradient id="aqua" cx="512" cy="1010" r="660" gradientTransform="translate(0 1010) scale(1 0.68) translate(0 -1010)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#78ffd6" stop-opacity="0.92"/>
+      <stop offset="0.55" stop-color="#78ffd6" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#78ffd6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="core" cx="512" cy="560" r="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5ac8ff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#5ac8ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.92"/>
+      <stop offset="0.3" stop-color="#fff" stop-opacity="0.58"/>
+      <stop offset="0.47" stop-color="#fff" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="140" x2="0" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="0.6" stop-color="#f6fcff"/>
+      <stop offset="1" stop-color="#d6f0ff"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.8"/>
+      <stop offset="0.5" stop-color="#fff" stop-opacity="0.15"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.35"/>
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="818" x2="0" y2="1018" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="1"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="reflect" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect x="0" y="818" width="1024" height="206" fill="url(#fade)"/>
+    </mask>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="20"/>
+    </filter>
+    <filter id="edge" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <g id="bars">
+      <rect x="160" y="573" width="134" height="227" rx="67"/>
+      <rect x="350" y="430" width="134" height="370" rx="67"/>
+      <rect x="540" y="287" width="134" height="513" rx="67"/>
+      <rect x="730" y="143" width="134" height="657" rx="67"/>
+    </g>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <rect width="1024" height="1024" fill="url(#base)"/>
+    <rect width="1024" height="1024" fill="url(#core)"/>
+    <rect width="1024" height="1024" fill="url(#aqua)"/>
+    <rect x="-20" y="-20" width="1064" height="1064" rx="250" fill="none" stroke="#062878" stroke-opacity="0.55" stroke-width="70" filter="url(#edge)"/>
+
+    <rect x="0" y="818" width="1024" height="206" fill="#c8f0ff" fill-opacity="0.18"/>
+    <g mask="url(#reflect)">
+      <use href="#bars" transform="translate(0 1618) scale(1 -1)" fill="#e6faff" fill-opacity="0.45"/>
+    </g>
+
+    <rect x="46" y="24" width="932" height="460" rx="190" fill="url(#gloss)"/>
+
+    <use href="#bars" transform="translate(0 14)" fill="#04246e" fill-opacity="0.5" filter="url(#soft)"/>
+    <use href="#bars" fill="url(#bar)"/>
+
+    <rect x="5" y="5" width="1014" height="1014" rx="225" fill="none" stroke="url(#rim)" stroke-width="10"/>
+  </g>
+</svg>
