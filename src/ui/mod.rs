@@ -1,3 +1,4 @@
+mod backdrop;
 mod glass;
 mod pages;
 mod settings;
@@ -28,7 +29,10 @@ pub fn run() {
             window_min_size: Some(size(px(760.), px(480.))),
             ..Default::default()
         };
-        cx.open_window(options, |_, cx| cx.new(Dashboard::new)).expect("failed to open the NetSight window");
+        cx.open_window(options, |window, cx| {
+            backdrop::smooth_blur(window);
+            cx.new(Dashboard::new)
+        }).expect("failed to open the NetSight window");
         cx.on_window_closed(|cx| cx.quit()).detach();
         cx.activate(true);
     });

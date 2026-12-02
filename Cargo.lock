@@ -3337,6 +3337,7 @@ version = "0.1.0"
 dependencies = [
  "embed-resource",
  "gpui",
+ "raw-window-handle",
  "rusqlite",
  "serde_json",
  "tray-icon",
