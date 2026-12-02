@@ -1,76 +1,40 @@
-//! Glass surfaces, copied from claude tools (`ct-app/src/panel/glass.rs`).
-//! GPUI 0.2.2 cannot blur its own content, so the frost is the tint alpha plus rim and shadow.
-
 use gpui::{Background, BoxShadow, Div, Hsla, ParentElement, Pixels, Styled, div, hsla, linear_color_stop, linear_gradient, point, px};
 
-use super::theme::{self, color, radius};
+use super::theme::{self, radius};
 
 #[derive(Clone, Copy, Debug)]
 pub struct GlassStyle {
     pub tint: Hsla,
     pub rim: Hsla,
-    /// White alpha of the 1 px lit top edge, 0 = none.
     pub highlight: f32,
-    /// White alpha mixed into the top of the fill gradient.
     pub inner_glow: f32,
-    /// (alpha, blur, y) of a black shadow, in px.
     pub shadow: Option<(f32, f32, f32)>,
     pub radius: Pixels,
 }
 
 impl GlassStyle {
-    /// The header. ct `glass` over the chrome.
-    pub fn chrome() -> Self {
-        Self {
-            tint: theme::hex(color::CARD, 0.55),
-            rim: theme::border(),
-            highlight: 0.10,
-            inner_glow: 0.04,
-            shadow: Some((0.16, 16.0, 6.0)),
-            radius: radius::XL,
-        }
+    pub fn card() -> Self {
+        Self { tint: theme::white(0.045), rim: theme::white(0.08), highlight: 0.16, inner_glow: 0.035, shadow: Some((0.22, 24.0, 8.0)), radius: radius::XL }
     }
 
-    /// Cards. ct `claudeGlass` at its default 35 %.
-    pub fn surface() -> Self {
-        Self {
-            tint: theme::hex(color::CARD, 0.35),
-            rim: theme::border(),
-            highlight: 0.08,
-            inner_glow: 0.03,
-            shadow: Some((0.26, 34.0, 14.0)),
-            radius: radius::XL,
-        }
+    pub fn inset() -> Self {
+        Self { tint: hsla(0.0, 0.0, 0.0, 0.22), rim: theme::white(0.06), highlight: 0.0, inner_glow: 0.0, shadow: None, radius: radius::LG }
     }
 
-    /// Tracks inside a card (the game mode switch).
-    pub fn tint() -> Self {
-        Self {
-            tint: theme::hex(color::CARD, 0.40),
-            rim: theme::border(),
-            highlight: 0.0,
-            inner_glow: 0.0,
-            shadow: None,
-            radius: radius::LG,
-        }
-    }
-
-    /// A card that is lit in one tone, for game mode while it runs.
     pub fn lit(tone: u32) -> Self {
-        Self { tint: theme::hex(tone, 0.10), rim: theme::hex(tone, 0.45), highlight: 0.14, inner_glow: 0.06, ..Self::surface() }
+        Self { tint: theme::hex(tone, 0.12), rim: theme::hex(tone, 0.45), highlight: 0.22, inner_glow: 0.05, ..Self::card() }
     }
 }
 
 fn glass_fill(style: &GlassStyle) -> Background {
-    // Lift the top of the fill with white, then keep the tint alpha.
-    let mut top = style.tint.blend(hsla(0.0, 0.0, 1.0, style.inner_glow));
-    top.a = style.tint.a;
+    let mut top = style.tint;
+    top.a = (style.tint.a + style.inner_glow).min(1.0);
     linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(style.tint, 1.0))
 }
 
 fn edge_fill(toward_right: bool, highlight: f32) -> Background {
-    let clear = hsla(0.0, 0.0, 1.0, 0.0);
-    let lit = hsla(0.0, 0.0, 1.0, highlight);
+    let clear = theme::white(0.0);
+    let lit = theme::white(highlight);
     if toward_right {
         linear_gradient(90.0, linear_color_stop(lit, 0.0), linear_color_stop(clear, 1.0))
     } else {
@@ -79,15 +43,9 @@ fn edge_fill(toward_right: bool, highlight: f32) -> Background {
 }
 
 pub trait GlassExt: Styled + Sized {
-    /// Fill (180 degree gradient), rim border, radius and shadow. No children.
     fn glass(self, style: &GlassStyle) -> Self {
         let shadow = match style.shadow {
-            Some((alpha, blur, y)) => vec![BoxShadow {
-                color: hsla(0.0, 0.0, 0.0, alpha),
-                offset: point(px(0.), px(y)),
-                blur_radius: px(blur),
-                spread_radius: px(0.),
-            }],
+            Some((alpha, blur, y)) => vec![BoxShadow { color: hsla(0.0, 0.0, 0.0, alpha), offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(0.) }],
             None => Vec::new(),
         };
         self.bg(glass_fill(style)).border_1().border_color(style.rim).rounded(style.radius).shadow(shadow)
@@ -96,7 +54,6 @@ pub trait GlassExt: Styled + Sized {
 
 impl<E: Styled + Sized> GlassExt for E {}
 
-/// A relative div with `glass(style)` and the lit top edge as a 1 px child, inset by the radius.
 pub fn glass_card(style: &GlassStyle) -> Div {
     let card = div().relative().glass(style);
     if style.highlight <= 0.0 {
