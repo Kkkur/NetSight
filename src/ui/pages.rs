@@ -120,6 +120,7 @@ pub fn header(page: Page, live: &Live) -> (String, String) {
         }
         Page::Game => ("Game mode".into(), "Pauses and caps background traffic while you play.".into()),
         Page::Today => ("Today".into(), "Totals since midnight.".into()),
+        Page::Settings => ("Settings".into(), "Claude, startup, and how NetSight measures.".into()),
     }
 }
 

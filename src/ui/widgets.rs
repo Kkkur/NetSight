@@ -170,6 +170,33 @@ pub fn segment(id: impl Into<ElementId>, label: &'static str, on: bool, large: b
         .child(label)
 }
 
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(28.))
+        .px(px(14.))
+        .rounded(radius::MD)
+        .text_size(text::SM)
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .border_1()
+        .when(primary, |d| {
+            d.bg(linear_gradient(180., linear_color_stop(theme::hex(0x6aa1ff, 1.0), 0.), linear_color_stop(theme::primary(), 1.)))
+                .border_color(theme::hex(0x8ab4ff, 0.5))
+                .text_color(theme::white(1.0))
+                .hover(|s| s.shadow(glow(color::PRIMARY, 12., 0.5)))
+        })
+        .when(!primary, |d| d.bg(theme::white(0.06)).border_color(theme::white(0.1)).text_color(theme::fg()).hover(|s| s.bg(theme::white(0.1))))
+        .on_click(click)
+        .child(label)
+}
+
 pub fn ring(share: Option<f32>, tone: Hsla, size: Pixels, stroke: f32) -> Div {
     div().flex_none().size(size).child(
         canvas(

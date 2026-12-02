@@ -83,4 +83,5 @@ pub mod glyph {
     pub const RESTORE: char = '\u{E923}';
     pub const NETWORK: char = '\u{E968}';
     pub const INFO: char = '\u{E946}';
+    pub const SETTINGS: char = '\u{E713}';
 }

@@ -1,5 +1,6 @@
 mod glass;
 mod pages;
+mod settings;
 mod theme;
 mod widgets;
 
@@ -79,10 +80,11 @@ pub enum Page {
     Phone,
     Game,
     Today,
+    Settings,
 }
 
 impl Page {
-    const ALL: [Page; 5] = [Page::Overview, Page::Apps, Page::Phone, Page::Game, Page::Today];
+    const ALL: [Page; 6] = [Page::Overview, Page::Apps, Page::Phone, Page::Game, Page::Today, Page::Settings];
 
     fn label(self) -> &'static str {
         match self {
@@ -91,6 +93,7 @@ impl Page {
             Page::Phone => "Phone",
             Page::Game => "Game mode",
             Page::Today => "Today",
+            Page::Settings => "Settings",
         }
     }
 
@@ -101,6 +104,7 @@ impl Page {
             Page::Phone => glyph::PHONE,
             Page::Game => glyph::GAME,
             Page::Today => glyph::HISTORY,
+            Page::Settings => glyph::SETTINGS,
         }
     }
 }
@@ -112,6 +116,8 @@ pub struct Dashboard {
     today: Today,
     page: Page,
     scroll: ScrollHandle,
+    settings: Option<settings::Info>,
+    settings_busy: bool,
     _poll: Task<()>,
 }
 
@@ -150,13 +156,16 @@ impl Dashboard {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
             }
         });
-        Self { live: None, spark: VecDeque::new(), spark_up: VecDeque::new(), today: Today::default(), page: Page::Overview, scroll: ScrollHandle::new(), _poll: poll }
+        Self { live: None, spark: VecDeque::new(), spark_up: VecDeque::new(), today: Today::default(), page: Page::Overview, scroll: ScrollHandle::new(), settings: None, settings_busy: false, _poll: poll }
     }
 
     fn go(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.page != page {
             self.page = page;
             self.scroll = ScrollHandle::new();
+            if page == Page::Settings {
+                self.act(cx, || {});
+            }
             cx.notify();
         }
     }
@@ -336,6 +345,7 @@ impl Render for Dashboard {
             Page::Phone => pages::phone(self, &live),
             Page::Game => pages::game(&live, cx),
             Page::Today => pages::today(self),
+            Page::Settings => settings::page(self, &live, cx),
         };
         let (title, subtitle) = pages::header(self.page, &live);
         let body = div()
