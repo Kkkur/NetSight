@@ -17,7 +17,7 @@
 
 - Windows 10 or 11.
 - Optional: an Android phone with USB debugging, and `adb` (Android SDK platform-tools) in `PATH` or `%LOCALAPPDATA%\Android\Sdk\platform-tools`.
-- To build: Rust (stable) and the Windows SDK (`fxc` compiles the backdrop shader in release builds).
+- To build: Rust (stable).
 
 ## Build and run
 
@@ -52,7 +52,3 @@ Files live in `%LOCALAPPDATA%\NetSight`:
 ## Privacy
 
 Everything stays on your machine. NetSight makes no network requests other than its ping.
-
-## Credits
-
-The window is drawn with [GPUI](https://github.com/zed-industries/zed) 0.2.2, vendored in `vendor/gpui` (Apache-2.0, see its `LICENSE-APACHE`) with an acrylic dither backdrop added to the DirectX renderer. Every change is listed in `vendor/gpui/PATCHES.md`.
