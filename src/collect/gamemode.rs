@@ -25,7 +25,7 @@ struct Config {
     phone: bool,
 }
 
-fn config_path() -> std::path::PathBuf {
+pub fn config_path() -> std::path::PathBuf {
     crate::data_dir().join("gamemode.json")
 }
 
@@ -46,6 +46,15 @@ fn load_config() -> Config {
             .unwrap_or_default(),
         phone: v["phone_block_background_data"].as_bool().unwrap_or(true),
     }
+}
+
+pub fn phone_block_enabled() -> bool {
+    load_config().phone
+}
+
+pub fn set_phone_block(on: bool) -> bool {
+    let _ = load_config();
+    super::settings::json_set(&config_path(), "phone_block_background_data", serde_json::Value::Bool(on))
 }
 
 pub fn open_config() {

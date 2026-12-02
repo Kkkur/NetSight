@@ -4,9 +4,9 @@ mod pc;
 mod pcapps;
 mod phone;
 mod procs;
-mod settings;
+pub mod settings;
 
-pub use gamemode::{open_config as open_game_config, undo_all as undo_game_mode};
+pub use gamemode::{open_config as open_game_config, phone_block_enabled, set_phone_block, undo_all as undo_game_mode};
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -22,6 +22,14 @@ const TICKS_PER_ROW: u32 = 5;
 
 fn lock_path() -> std::path::PathBuf {
     crate::data_dir().join("collector.lock")
+}
+
+const STOP_KEY: &str = "collector_stop";
+
+pub fn request_stop() {
+    if let Ok(conn) = db::open() {
+        db::meta_set(&conn, STOP_KEY, "1");
+    }
 }
 
 pub fn is_running() -> bool {
@@ -60,7 +68,9 @@ pub fn run() {
         return;
     }
     let Ok(conn) = db::open() else { return };
+    db::meta_set(&conn, STOP_KEY, "");
     std::thread::spawn(pcapps::run);
+    std::thread::spawn(crate::claude::auto_connect);
     let status = crate::tray::Status::default();
     let shared = status.clone();
     std::thread::spawn(move || sample_loop(conn, shared));
@@ -73,9 +83,8 @@ fn sample_loop(conn: rusqlite::Connection, status: crate::tray::Status) {
     let per_app_live = admin && etw::start();
     let mut gm = gamemode::GameMode::new(&conn, admin);
     let pinger = pc::Pinger::new();
-    let settings = settings::load();
-    let internet = pc::ipv4(settings.ping_target);
-    let ping_target = std::net::Ipv4Addr::from(settings.ping_target).to_string();
+    let mut settings = settings::load();
+    let mut settings_at = Instant::now();
     if let Some(day) = settings.cycle_day {
         db::meta_set(&conn, "cycle_day", &day.to_string());
     }
@@ -98,6 +107,24 @@ fn sample_loop(conn: rusqlite::Connection, status: crate::tray::Status) {
         let start = Instant::now();
         let dt = last.elapsed().as_secs_f64().max(0.5);
         last = start;
+
+        if db::meta_get(&conn, STOP_KEY).is_some_and(|v| !v.is_empty()) {
+            db::meta_set(&conn, STOP_KEY, "");
+            gamemode::undo_all();
+            std::process::exit(0);
+        }
+        if start >= settings_at + Duration::from_secs(30) {
+            settings_at = start;
+            let fresh = settings::load();
+            if fresh != settings {
+                if let Some(day) = fresh.cycle_day.or(phone.as_ref().and_then(|p| p.cycle_day)) {
+                    db::meta_set(&conn, "cycle_day", &day.to_string());
+                }
+                settings = fresh;
+            }
+        }
+        let internet = pc::ipv4(settings.ping_target);
+        let ping_target = std::net::Ipv4Addr::from(settings.ping_target).to_string();
 
         let iface = pc::best_iface();
         let (mut pc_rx, mut pc_tx) = (0i64, 0i64);

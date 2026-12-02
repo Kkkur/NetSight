@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod admin;
+mod claude;
 mod collect;
 mod db;
 mod fmt;
@@ -22,6 +23,7 @@ fn main() {
         "--install" => admin::install(),
         "mcp" => {
             ensure_collector();
+            std::thread::spawn(claude::learn_config_dir);
             mcp::run();
         }
         _ => {
