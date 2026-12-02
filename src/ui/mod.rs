@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use gpui::{
     App, Application, AsyncApp, Bounds, Context, Div, FontWeight, IntoElement, ParentElement, Render, ScrollHandle, Styled, Task, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions, div, linear_color_stop, linear_gradient, prelude::*, px, size,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions, div, prelude::*, px, size,
 };
 use serde_json::Value;
 
@@ -240,17 +240,11 @@ fn caption_button(id: &'static str, glyph: char, area: WindowControlArea, danger
         .child(div().font_family(theme::ICONS).text_size(px(10.)).child(glyph.to_string()))
 }
 
-fn logo() -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(26.))
-        .rounded(radius::MD)
-        .bg(linear_gradient(135., linear_color_stop(theme::hex(color::CYAN, 1.0), 0.), linear_color_stop(theme::hex(color::VIOLET, 1.0), 1.)))
-        .shadow(widgets::glow(color::PRIMARY, 14., 0.55))
-        .child(icon(glyph::NETWORK, px(14.), theme::white(1.0)))
+static LOGO: std::sync::LazyLock<std::sync::Arc<gpui::Image>> =
+    std::sync::LazyLock::new(|| std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, include_bytes!("../../assets/logo_96.png").to_vec())));
+
+fn logo() -> impl IntoElement {
+    gpui::img(LOGO.clone()).flex_none().size(px(28.))
 }
 
 impl Dashboard {
