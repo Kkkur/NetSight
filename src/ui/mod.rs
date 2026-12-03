@@ -1,113 +1,80 @@
 mod backdrop;
+mod data;
 mod glass;
+mod motion;
 mod pages;
 mod settings;
 mod theme;
 mod widgets;
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Application, AsyncApp, Bounds, Context, Div, FontWeight, IntoElement, ParentElement, Render, ScrollHandle, Styled, Task, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions, div, prelude::*, px, size,
+    AnimationExt, AnyElement, App, Application, AsyncApp, Bounds, Context, Div, FocusHandle, FontWeight, IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle, Styled, Task,
+    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions, div, prelude::*, px, size,
 };
 use serde_json::Value;
 
-use crate::{db, fmt};
-use theme::{color, glyph, radius, text};
-use widgets::{dot, icon, pill, slim_scroll};
-
-const SPARK_LEN: usize = 90;
+use crate::fmt;
+use data::{History, Live, Period, SPARK_LEN, Today, read_history, read_live, read_today, sinr_tone};
+use glass::{Material, surface};
+use motion::Glides;
+use theme::{access, color, glyph, radius, text};
+use widgets::{dot, icon, slim_scroll};
 
 pub fn run() {
     Application::new().run(|cx: &mut App| {
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(900.), px(700.)), cx))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1040.), px(720.)), cx))),
             titlebar: Some(TitlebarOptions { title: Some("NetSight".into()), appears_transparent: true, ..Default::default() }),
-            window_background: WindowBackgroundAppearance::Blurred,
+            window_background: if access().opaque { WindowBackgroundAppearance::Opaque } else { WindowBackgroundAppearance::Blurred },
             window_min_size: Some(size(px(760.), px(480.))),
             ..Default::default()
         };
         cx.open_window(options, |window, cx| {
             backdrop::smooth_blur(window);
-            cx.new(Dashboard::new)
-        }).expect("failed to open the NetSight window");
+            cx.new(|cx| Dashboard::new(window, cx))
+        })
+        .expect("failed to open the NetSight window");
         cx.on_window_closed(|cx| cx.quit()).detach();
         cx.activate(true);
     });
 }
 
-#[derive(Default)]
-pub struct Today {
-    pub pc: i64,
-    pub cell: i64,
-    pub own: i64,
-    pub phone_seen: bool,
-    pub pc_apps: Vec<(String, i64)>,
-    pub phone_apps: Vec<(String, i64)>,
-}
-
-fn read_live() -> Option<(i64, Value)> {
-    let conn = db::open().ok()?;
-    let (ts, raw) = db::live_json(&conn)?;
-    Some((fmt::now() - ts, serde_json::from_str(&raw).ok()?))
-}
-
-fn read_today() -> Option<Today> {
-    let conn = db::open().ok()?;
-    let since = db::period_start(&conn, "today").ok()?;
-    let t = db::totals(&conn, since).ok()?;
-    let apps = |table| {
-        db::top_apps(&conn, table, since, 8)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|a| !a.app.starts_with("Tethering") && a.rx + a.tx >= 50 * 1024)
-            .map(|a| (a.app, a.rx + a.tx))
-            .take(5)
-            .collect()
-    };
-    Some(Today {
-        pc: t.pc_rx + t.pc_tx,
-        cell: t.mob_rx + t.mob_tx,
-        own: t.phone_own(),
-        phone_seen: t.phone_secs > 0.0,
-        pc_apps: apps("pc_apps"),
-        phone_apps: apps("phone_apps"),
-    })
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
-    Overview,
-    Apps,
+    Now,
     Phone,
+    History,
     Game,
-    Today,
     Settings,
 }
 
 impl Page {
-    const ALL: [Page; 6] = [Page::Overview, Page::Apps, Page::Phone, Page::Game, Page::Today, Page::Settings];
+    const ALL: [Page; 5] = [Page::Now, Page::Phone, Page::History, Page::Game, Page::Settings];
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
 
     fn label(self) -> &'static str {
         match self {
-            Page::Overview => "Overview",
-            Page::Apps => "Apps",
+            Page::Now => "Now",
             Page::Phone => "Phone",
+            Page::History => "History",
             Page::Game => "Game mode",
-            Page::Today => "Today",
             Page::Settings => "Settings",
         }
     }
 
     fn glyph(self) -> char {
         match self {
-            Page::Overview => glyph::HOME,
-            Page::Apps => glyph::APPS,
+            Page::Now => glyph::NOW,
             Page::Phone => glyph::PHONE,
+            Page::History => glyph::HISTORY,
             Page::Game => glyph::GAME,
-            Page::Today => glyph::HISTORY,
             Page::Settings => glyph::SETTINGS,
         }
     }
@@ -117,16 +84,26 @@ pub struct Dashboard {
     live: Option<(i64, Value)>,
     spark: VecDeque<f64>,
     spark_up: VecDeque<f64>,
+    pings: VecDeque<Option<i64>>,
     today: Today,
+    history: Option<History>,
+    period: Period,
+    bar_hover: Option<usize>,
     page: Page,
+    turns: usize,
     scroll: ScrollHandle,
     settings: Option<settings::Info>,
     settings_busy: bool,
+    gm_choice: Option<(&'static str, Instant)>,
+    glides: RefCell<Glides>,
+    focus: FocusHandle,
     _poll: Task<()>,
 }
 
 impl Dashboard {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus);
         let poll = cx.spawn(async move |this, cx: &mut AsyncApp| {
             let mut n = 0u32;
             loop {
@@ -134,21 +111,9 @@ impl Dashboard {
                 let today = if n % 8 == 0 { cx.background_executor().spawn(async { read_today() }).await } else { None };
                 let alive = this
                     .update(cx, |view, cx| {
-                        if let Some((age, v)) = &live {
-                            if *age < 15 {
-                                view.spark.push_back(v["pc_down_bps"].as_f64().unwrap_or(0.0));
-                                view.spark_up.push_back(v["pc_up_bps"].as_f64().unwrap_or(0.0));
-                                while view.spark.len() > SPARK_LEN {
-                                    view.spark.pop_front();
-                                }
-                                while view.spark_up.len() > SPARK_LEN {
-                                    view.spark_up.pop_front();
-                                }
-                            }
-                        }
-                        view.live = live;
-                        if let Some(t) = today {
-                            view.today = t;
+                        view.take_live(live, today);
+                        if n % 15 == 14 && view.page == Page::History {
+                            view.load_history(cx);
                         }
                         cx.notify();
                     })
@@ -160,69 +125,123 @@ impl Dashboard {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
             }
         });
-        Self { live: None, spark: VecDeque::new(), spark_up: VecDeque::new(), today: Today::default(), page: Page::Overview, scroll: ScrollHandle::new(), settings: None, settings_busy: false, _poll: poll }
+        Self {
+            live: None,
+            spark: VecDeque::new(),
+            spark_up: VecDeque::new(),
+            pings: VecDeque::new(),
+            today: Today::default(),
+            history: None,
+            period: Period::Today,
+            bar_hover: None,
+            page: Page::Now,
+            turns: 0,
+            scroll: ScrollHandle::new(),
+            settings: None,
+            settings_busy: false,
+            gm_choice: None,
+            glides: RefCell::new(Glides::default()),
+            focus,
+            _poll: poll,
+        }
+    }
+
+    fn take_live(&mut self, live: Option<(i64, Value)>, today: Option<Today>) {
+        if let Some((age, v)) = &live {
+            if *age < 15 {
+                self.spark.push_back(v["pc_down_bps"].as_f64().unwrap_or(0.0));
+                self.spark_up.push_back(v["pc_up_bps"].as_f64().unwrap_or(0.0));
+                self.pings.push_back(v["ping_ms"].as_i64());
+                for buf in [&mut self.spark, &mut self.spark_up] {
+                    while buf.len() > SPARK_LEN {
+                        buf.pop_front();
+                    }
+                }
+                while self.pings.len() > SPARK_LEN {
+                    self.pings.pop_front();
+                }
+            }
+        }
+        self.live = live;
+        if let Some(t) = today {
+            self.today = t;
+        }
+    }
+
+    pub fn glide(&self, key: &str, target: f32) -> f32 {
+        self.glides.borrow_mut().get(key, target)
     }
 
     fn go(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.page != page {
-            self.page = page;
-            self.scroll = ScrollHandle::new();
-            if page == Page::Settings {
-                self.act(cx, || {});
-            }
+        if self.page == page {
+            return;
+        }
+        self.page = page;
+        self.turns += 1;
+        self.scroll = ScrollHandle::new();
+        self.bar_hover = None;
+        match page {
+            Page::Settings | Page::Game => self.act(cx, || {}),
+            Page::History => self.load_history(cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn set_period(&mut self, period: Period, cx: &mut Context<Self>) {
+        if self.period != period {
+            self.period = period;
+            self.bar_hover = None;
+            self.load_history(cx);
             cx.notify();
         }
     }
-}
 
-pub struct Live<'a> {
-    pub v: &'a Value,
-    pub stale: bool,
-    pub status: String,
-    pub status_tone: u32,
-    pub connection: String,
-}
-
-impl<'a> Live<'a> {
-    fn new(live: &'a Option<(i64, Value)>, empty: &'a Value) -> Self {
-        let (age, v) = match live {
-            Some((age, v)) => (*age, v),
-            None => (i64::MAX, empty),
-        };
-        let stale = age > 15;
-        let ping = v["ping_ms"].as_i64();
-        let loss = v["loss_pct_last_min"].as_i64().unwrap_or(0);
-        let (status, status_tone) = if stale {
-            ("Waiting for the collector".to_string(), color::MUTED_FG)
-        } else if v["connection"].is_null() {
-            ("No connection".to_string(), color::DESTRUCTIVE)
-        } else {
-            match ping {
-                None => ("Pings lost".to_string(), color::DESTRUCTIVE),
-                Some(p) if p > 150 || loss >= 20 => (format!("Slow · {p} ms"), color::WARNING),
-                Some(p) => (format!("Good · {p} ms"), color::SUCCESS),
-            }
-        };
-        let connection = if stale {
-            "No live data yet".to_string()
-        } else {
-            let mut parts: Vec<String> = Vec::new();
-            if let Some(k) = v["connection"]["kind"].as_str().filter(|k| !k.is_empty()) {
-                parts.push(k.to_string());
-            }
-            if let Some(n) = v["phone"]["network"].as_str().filter(|n| !n.is_empty()) {
-                parts.push(n.to_string());
-            }
-            if let Some(c) = v["phone"]["carrier"].as_str().filter(|c| !c.is_empty()) {
-                parts.push(c.to_string());
-            }
-            if parts.is_empty() { "Not connected".into() } else { parts.join(" · ") }
-        };
-        Self { v, stale, status, status_tone, connection }
+    fn load_history(&mut self, cx: &mut Context<Self>) {
+        let period = self.period;
+        cx.spawn(async move |this, cx: &mut AsyncApp| {
+            let fresh = cx.background_executor().spawn(async move { read_history(period) }).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.period == period {
+                    if let Some(h) = fresh {
+                        view.history = Some(h);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
-    pub fn f(&self, x: &Value) -> f64 {
-        x.as_f64().unwrap_or(0.0)
+    fn game_mode_shown(&self, live: &Live) -> String {
+        match self.gm_choice {
+            Some((m, at)) if at.elapsed() < Duration::from_secs(5) && live.game().mode != m => m.to_string(),
+            _ => live.game().mode,
+        }
+    }
+
+    fn choose_game_mode(&mut self, mode: &'static str, cx: &mut Context<Self>) {
+        self.gm_choice = Some((mode, Instant::now()));
+        cx.background_executor().spawn(async move { data::set_game_mode(mode) }).detach();
+        cx.notify();
+    }
+
+    fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let m = &e.keystroke.modifiers;
+        if !m.control {
+            return;
+        }
+        let n = Page::ALL.len();
+        let i = self.page.index();
+        let next = match e.keystroke.key.as_str() {
+            "tab" if m.shift => (i + n - 1) % n,
+            "tab" => (i + 1) % n,
+            k => match k.parse::<usize>() {
+                Ok(d) if (1..=n).contains(&d) => d - 1,
+                _ => return,
+            },
+        };
+        self.go(Page::ALL[next], cx);
     }
 }
 
@@ -235,7 +254,7 @@ fn caption_button(id: &'static str, glyph: char, area: WindowControlArea, danger
         .w(px(46.))
         .h_full()
         .window_control_area(area)
-        .text_color(theme::muted_fg())
+        .text_color(theme::secondary())
         .hover(move |s| if danger { s.bg(theme::hex(0xc42b1c, 1.0)).text_color(theme::white(1.0)) } else { s.bg(theme::white(0.08)).text_color(theme::fg()) })
         .child(div().font_family(theme::ICONS).text_size(px(10.)).child(glyph.to_string()))
 }
@@ -243,13 +262,28 @@ fn caption_button(id: &'static str, glyph: char, area: WindowControlArea, danger
 static LOGO: std::sync::LazyLock<std::sync::Arc<gpui::Image>> =
     std::sync::LazyLock::new(|| std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, include_bytes!("../../assets/logo_96.png").to_vec())));
 
-fn logo() -> impl IntoElement {
-    gpui::img(LOGO.clone()).flex_none().size(px(28.))
+const ROW: f32 = 36.;
+const GAP: f32 = 4.;
+const DIVIDER: f32 = 13.;
+
+fn nav_y(i: usize) -> f32 {
+    i as f32 * (ROW + GAP) + if i >= 4 { DIVIDER + GAP } else { 0. }
 }
 
 impl Dashboard {
     fn titlebar(&self, live: &Live, window: &Window) -> Div {
         let max_glyph = if window.is_maximized() { glyph::RESTORE } else { glyph::MAX };
+        let capsule = surface(Material::control(), px(13.))
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .h(px(26.))
+            .px(px(11.))
+            .text_size(text::CAPTION)
+            .font_weight(FontWeight::SEMIBOLD)
+            .whitespace_nowrap()
+            .child(dot(live.status_tone, 7.))
+            .child(live.status.clone());
         div()
             .flex()
             .flex_none()
@@ -262,22 +296,34 @@ impl Dashboard {
                     .h_full()
                     .items_center()
                     .gap(px(10.))
-                    .pl(px(16.))
+                    .pl(px(18.))
                     .window_control_area(WindowControlArea::Drag)
-                    .child(logo())
-                    .child(div().text_size(text::MD).font_weight(FontWeight::SEMIBOLD).child("NetSight"))
-                    .child(div().text_size(text::SM).text_color(theme::white(0.62)).truncate().child(live.connection.clone())),
+                    .child(gpui::img(LOGO.clone()).flex_none().size(px(22.)))
+                    .child(div().text_size(text::HEADLINE).font_weight(FontWeight::SEMIBOLD).child("NetSight")),
             )
-            .child(div().flex().items_center().h_full().pr(px(12.)).window_control_area(WindowControlArea::Drag).child(pill(live.status.clone(), live.status_tone)))
+            .child(div().flex().items_center().h_full().pr(px(12.)).window_control_area(WindowControlArea::Drag).child(capsule))
             .child(caption_button("min", glyph::MIN, WindowControlArea::Min, false))
             .child(caption_button("max", max_glyph, WindowControlArea::Max, false))
             .child(caption_button("close", glyph::CLOSE, WindowControlArea::Close, true))
     }
 
-    fn sidebar(&self, live: &Live, cx: &mut Context<Self>) -> Div {
-        let mut nav = div().flex().flex_col().gap(px(3.));
-        for page in Page::ALL {
+    fn badge(&self, page: Page, live: &Live) -> Option<u32> {
+        match page {
+            Page::Phone if !live.phone_missing() => Some(sinr_tone(live.signal().sinr)),
+            Page::Game if live.game().active => Some(color::GREEN),
+            _ => None,
+        }
+    }
+
+    fn sidebar(&self, live: &Live, rail: bool, cx: &mut Context<Self>) -> Div {
+        let y = self.glide("nav", nav_y(self.page.index()));
+        let mut nav = div().relative().flex().flex_col().gap(px(GAP)).child(surface(Material::control(), px(ROW / 2.)).absolute().top(px(y)).left_0().w_full().h(px(ROW)));
+        for (i, page) in Page::ALL.into_iter().enumerate() {
+            if i == 4 {
+                nav = nav.child(div().flex().items_center().h(px(DIVIDER)).px(px(12.)).child(div().flex_1().h(px(1.)).bg(theme::white(0.08))));
+            }
             let on = self.page == page;
+            let badge = self.badge(page, live);
             nav = nav.child(
                 div()
                     .id(page.label())
@@ -285,107 +331,119 @@ impl Dashboard {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .h(px(38.))
-                    .px(px(12.))
-                    .rounded(radius::MD)
+                    .h(px(ROW))
+                    .when(rail, |d| d.justify_center())
+                    .when(!rail, |d| d.px(px(12.)))
+                    .rounded(px(ROW / 2.))
                     .cursor_pointer()
-                    .text_size(text::BASE)
-                    .when(on, |d| d.bg(theme::white(0.08)).text_color(theme::fg()).font_weight(FontWeight::SEMIBOLD))
-                    .when(!on, |d| d.text_color(theme::white(0.78)).hover(|s| s.bg(theme::white(0.05)).text_color(theme::fg())))
-                    .when(on, |d| {
-                        d.child(div().absolute().left(px(0.)).top(px(11.)).w(px(3.)).h(px(16.)).rounded_full().bg(theme::primary()).shadow(widgets::glow(color::PRIMARY, 8., 0.8)))
-                    })
-                    .child(icon(page.glyph(), px(16.), if on { theme::primary() } else { theme::white(0.72) }))
-                    .child(page.label())
+                    .text_size(text::BODY)
+                    .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                    .text_color(if on { theme::fg() } else { theme::secondary() })
+                    .when(!on, |d| d.hover(|s| s.bg(theme::white(0.05)).text_color(theme::fg())).active(|s| s.bg(theme::white(0.09))))
+                    .child(icon(page.glyph(), px(16.), if on { theme::tone(color::BLUE) } else { theme::secondary() }))
+                    .when(!rail, |d| d.child(div().flex_1().truncate().child(page.label())))
+                    .when_some(badge, |d, tone| if rail { d.child(dot(tone, 7.).absolute().top(px(7.)).right(px(9.))) } else { d.child(dot(tone, 7.)) })
                     .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx))),
             );
         }
-        let phone_tone = if live.v["phone"].is_null() || live.stale { color::FAINT_FG } else { color::SUCCESS };
-        let admin_tone = if live.v["per_app_live"].as_bool() == Some(true) { color::SUCCESS } else { color::FAINT_FG };
-        let gm_tone = if live.v["game_mode"]["active"].as_bool() == Some(true) { color::SUCCESS } else { color::FAINT_FG };
-        let flag = |label: &'static str, tone: u32| div().flex().items_center().gap(px(8.)).text_size(text::SM).text_color(theme::white(0.72)).child(dot(tone, 6.)).child(label);
-        div()
+        let readout = |g: char, tone: u32, v: f64| {
+            div().flex().items_center().gap(px(8.)).text_size(text::CAPTION).text_color(theme::secondary()).child(icon(g, px(11.), theme::tone(tone))).child(fmt::rate(v))
+        };
+        surface(Material::glass(), radius::PANEL)
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(200.))
+            .w(px(if rail { 64. } else { 200. }))
             .h_full()
-            .px(px(12.))
-            .pt(px(6.))
-            .pb(px(14.))
-            .gap(px(12.))
+            .p(px(10.))
             .child(nav)
             .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(7.))
-                    .px(px(12.))
-                    .child(flag("Phone linked", phone_tone))
-                    .child(flag("Live speeds per app", admin_tone))
-                    .child(flag("Game mode active", gm_tone)),
-            )
-            .child(div().h(px(1.)).mx(px(12.)).bg(theme::white(0.06)))
-            .child(div().px(px(12.)).text_size(text::XS).line_height(px(16.)).text_color(theme::white(0.5)).child("Claude can read all of this through the netsight MCP server."))
+            .when(!rail && !live.stale, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .px(px(12.))
+                        .pb(px(8.))
+                        .child(readout(glyph::DOWN, color::BLUE, live.f("pc_down_bps")))
+                        .child(readout(glyph::UP, color::VIOLET, live.f("pc_up_bps"))),
+                )
+            })
     }
 }
 
 impl Render for Dashboard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.glides.borrow_mut().step();
         let empty = Value::Null;
         let live = Live::new(&self.live, &empty);
+        let rail = window.viewport_size().width < px(900.);
         let titlebar = self.titlebar(&live, window);
-        let sidebar = self.sidebar(&live, cx);
-        let page = match self.page {
-            Page::Overview => pages::overview(self, &live, cx),
-            Page::Apps => pages::apps(self, &live),
+        let sidebar = self.sidebar(&live, rail, cx);
+        let (heading, subtitle, trailing) = pages::header(self, &live, cx);
+        let page: AnyElement = match self.page {
+            Page::Now => pages::now(self, &live, cx),
             Page::Phone => pages::phone(self, &live),
-            Page::Game => pages::game(&live, cx),
-            Page::Today => pages::today(self),
+            Page::History => pages::history(self, cx),
+            Page::Game => pages::game(self, &live, cx),
             Page::Settings => settings::page(self, &live, cx),
         };
-        let (title, subtitle) = pages::header(self.page, &live);
+        let rise = motion::rise();
         let body = div()
+            .relative()
             .flex()
             .flex_col()
-            .gap(px(14.))
-            .pl(px(24.))
-            .pr(px(26.))
-            .pt(px(20.))
+            .gap(px(16.))
+            .px(px(24.))
+            .pt(px(10.))
             .pb(px(24.))
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_size(text::BASE).text_color(theme::muted_fg()).truncate().child(subtitle)),
+                    .items_end()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(div().text_size(text::TITLE).line_height(px(32.)).font_weight(FontWeight::SEMIBOLD).child(heading))
+                            .child(div().text_size(text::BODY).text_color(theme::secondary()).truncate().child(subtitle)),
+                    )
+                    .children(trailing),
             )
-            .child(page);
-
+            .child(page)
+            .with_animation(("page", self.turns), motion::enter(), move |el, t| el.opacity(t).top(px((1.0 - t) * rise)));
+        let shell = if access().opaque { 1.0 } else { 0.50 };
+        let content = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(slim_scroll("page", &self.scroll, body));
+        if self.glides.borrow().moving() {
+            window.request_animation_frame();
+        }
+        let main = div()
+            .id("main")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key(e, cx)))
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(div().flex_none().h_full().pl(px(10.)).pb(px(10.)).child(sidebar))
+            .child(content);
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::hex(color::SHELL, 0.55))
+            .bg(theme::hex(color::SHELL, shell))
             .font_family(theme::SANS)
             .text_color(theme::fg())
             .child(titlebar)
-            .child(
-                div().flex().flex_1().min_h_0().child(sidebar).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .rounded_tl(radius::XL)
-                        .border_t_1()
-                        .border_l_1()
-                        .border_color(theme::white(0.07))
-                        .bg(theme::hex(color::SIDEBAR, 0.22))
-                        .overflow_hidden()
-                        .child(slim_scroll("page", &self.scroll, body)),
-                ),
-            )
+            .child(main)
     }
 }
